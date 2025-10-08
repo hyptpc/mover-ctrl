@@ -622,11 +622,11 @@ class Controller(tkinter.Frame):
     utility.set_warning(self.print_warning.get() == 1)
     utility.set_error(self.print_error.get() == 1)
     self.update_mover()
-    self.update_hallprobe()
-    if USE_REF:
-      self.update_ref()
-    if USE_NMR:
-      self.update_nmr()
+    # self.update_hallprobe()
+    # if USE_REF:
+    #   self.update_ref()
+    # if USE_NMR:
+    #   self.update_nmr()
     self.update_label()
     self.check_under_transition()
     self.update_step()

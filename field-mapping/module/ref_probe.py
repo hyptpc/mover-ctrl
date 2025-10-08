@@ -61,6 +61,7 @@ class RefProbeController():
 
   #____________________________________________________________________________
   def update(self):
+    return
     val = self.send('rdgfield?')
     try:
       field = float(val)

@@ -288,7 +288,10 @@ class MoverController():
     if len(ret) == 0:
       utility.print_warning(f'MVC  ID = {device_id} device timeout')
       return None, None, None
-    rdevice_id, rcmd_no, rdata = self.__decode(ret)
+    try:
+      rdevice_id, rcmd_no, rdata = self.__decode(ret)
+    except TypeError:
+      return None, None, None
     if rdevice_id != device_id or rcmd_no != cmd_no:
       utility.print_error(f'MVC  ID = {device_id} return invalid data  ' +
                           f'ID: {rdevice_id:2x}' +
