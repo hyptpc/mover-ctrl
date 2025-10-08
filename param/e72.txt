@@ -1,0 +1,39 @@
+#
+# param.txt
+#
+# key val comment ...
+
+data_path	data
+
+# Mover
+mover_device	/dev/ttyUSB0
+device_id_x	0
+device_id_y	1
+device_id_z	2
+center_x	298.1
+center_y	-215.7
+#center_z	-213.3 center of mover range
+center_z	-212.1 beam height
+#step_file	param/test_step_z-20.txt
+#step_file	param/r270_z47-290.txt
+#step_file	param/test_step.txt
+#step_file	param/r270_z47-290_add_z.txt
+#step_file	param/center_line_step.txt
+#step_file	param/sparse_step.txt
+step_file	param/sparse_step_reversed.txt
+position_dev	5	allowable position deviation [um]
+xy_limit_r	275
+#xy_limit_r	255
+
+# Hall probe (LSCI,Model460)
+gpib_server_host	192.168.30.3
+gpib_server_port	1234
+gpib_address		12
+field_dev		0.06 [%]
+
+# Hall probe (LSCI,Model425)
+ref_device	/dev/ttyUSB1
+
+# NMR
+nmr_server_host		192.168.30.2
+nmr_server_port		10001
