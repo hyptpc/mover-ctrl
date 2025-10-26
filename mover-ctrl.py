@@ -8,15 +8,16 @@ import subprocess
 import threading
 import time
 
+import alarm_list
 import myenv
 
 logger = myenv.get_logger('mover')
 
-mover_device = '/dev/ttyUSB1'
+mover_device = '/dev/ttyUSB0'
 device_id_list = {'x': 0, 'y': 1, 'z': 2}
 position_deviation = 5
 center = {'x': 0, 'y': 0, 'z': 0}
-xy_limit_r = 300.5
+limit = {'x': (-250., 225.), 'y': 0, 'z': 0}
 
 #______________________________________________________________________________
 class MoverController():
@@ -28,7 +29,7 @@ class MoverController():
   SOUND_FILE = 'module/under_transition.wav'
 
   #____________________________________________________________________________
-  def __init__(self, baudrate=115200, timeout=1.0):
+  def __init__(self, baudrate=115200, timeout=4.0):
     self.device_name = mover_device
     try:
       self.device = serial.Serial(self.device_name,
@@ -36,10 +37,10 @@ class MoverController():
                                   baudrate=baudrate,
                                   timeout=timeout)
       self.device.TERMINATOR = self.__class__.END_MAGIC
-      logger.info(f'MVC  open serial device {self.device_name}')
-      # logger.info(f'MVC  - parity = {serial.PARITY_NONE}')
-      # logger.info(f'MVC  - baudrate = {baudrate}')
-      # logger.info(f'MVC  - timeout = {timeout}')
+      logger.info(f'open serial device {self.device_name}')
+      # logger.info(f'- parity = {serial.PARITY_NONE}')
+      # logger.info(f'- baudrate = {baudrate}')
+      # logger.info(f'- timeout = {timeout}')
     except serial.serialutil.SerialException:
       self.device = None
       logger.error(f'failed to open serial device {self.device_name}')
@@ -71,12 +72,13 @@ class MoverController():
       response = linebytes[2:len(linebytes)-8] # except for start/end codes
       device_id = response[0:2]
       device_id = int(device_id, 16)
+      # logger.info(f'{line} {linebytes} {response} {device_id}')
       cmd_no = response[2:4]
       cmd_no = int(cmd_no, 16)
       data = response[4:len(response)] # byte
       return device_id, cmd_no, data
     except ValueError:
-      logger.error(f'MVC  commnication error')
+      logger.error(f'communication error')
       # if self.sound_file is None:
       #   return
       # try:
@@ -104,18 +106,21 @@ class MoverController():
 
   #____________________________________________________________________________
   def check_limit(self, axis):
-    rmon = 0
-    rset = 0
-    for key, val in self.__class__.DEVICE_LIST.items():
-      if val is not None:
-        vmon, vset = self.get_position(val)
-        if key != 'z':
-          rmon += (vmon - float(center[key]))**2
-          rset += (vset - float(center[key]))**2
-    limit = xy_limit_r
-    status = (rmon < limit and rset < limit)
+    # rmon = 0
+    # rset = 0
+    # for key, val in self.__class__.DEVICE_LIST.items():
+    #   if val is not None:
+    #     vmon, vset = self.get_position(val)
+    #     if key != 'z':
+    #       rmon += (vmon - float(center[key]))**2
+    #       rset += (vset - float(center[key]))**2
+    # limit = xy_limit_r
+    vmon, vset = self.get_position(axis)
+    status =  (vmon > limit['x'][0] and limit['x'][1] > vmon and
+               vset > limit['x'][0] and limit['x'][1] > vset)
+    # status = True # (rmon < limit and rset < limit)
     # if not status:
-    #   logger.error(f'MVC  rmon={math.sqrt(rmon):.1f}, ' +
+    #   logger.error(f'rmon={math.sqrt(rmon):.1f}, ' +
     #                f'rset={math.sqrt(rset):.1f}, ' +
     #                f'limit={math.sqrt(limit):.1f}')
     return status
@@ -125,28 +130,31 @@ class MoverController():
     device_id, cmd_no, data = self.send(device_id, 0x01)
     model = int(data.decode()) if data is not None else -1
     if model == 0x1:
-      print(f'MVC  ID = {device_id} device info: model = TSC')
+      logger.info(f'ID = {device_id} device info: model = TSC')
     elif model == 0x2:
-      print(f'MVC  ID = {device_id} device info: model = TLC')
+      logger.info(f'ID = {device_id} device info: model = TLC')
     elif model == 0x3:
-      print(f'MVC  ID = {device_id} device info: model = THC')
+      logger.info(f'ID = {device_id} device info: model = THC')
     elif model == 0x8:
-      print(f'MVC  ID = {device_id} device info: model = TSC-T')
+      logger.info(f'ID = {device_id} device info: model = TSC-T')
     else:
-      logger.error(f'MVC  ID = {device_id} device info: ' +
+      logger.error(f'ID = {device_id} device info: ' +
                      f'model = Unknown({model})')
 
   #____________________________________________________________________________
   def alarm_status(self, device_id):
     rdevice_id, cmd_no, data = self.send(device_id, 0x5b)
     if data is None or len(data) != 2:
-      logger.error(f'MVC  ID = {device_id} ' +
+      logger.error(f'ID = {device_id} ' +
                      'failed to read alarm status')
       return 0x100
     no = int(data, 16)
     no = 0x0 if no == 0xff else no
     if no != 0x0:
-      logger.error(f'MVC  ID = {device_id} found alarm #{no}')
+      logger.error(f'ID = {device_id} found alarm #{no}')
+      for a in alarm_list.alarm_list:
+        if no == a[0]:
+          logger.error(a[2])
     return no
 
   #____________________________________________________________________________
@@ -168,7 +176,7 @@ class MoverController():
     val = int(data[4:], 16).to_bytes(4, 'little')
     val = int.from_bytes(val, 'big', signed=True)
     if param_no != no:
-      logger.debug(f'MVC  ID = {device_id} ' +
+      logger.debug(f'ID = {device_id} ' +
                    f'invalid param#{no} returned: {val} ' +
                    f'({param_no}/{no})')
       return self.get_parameter(device_id, param_no)
@@ -183,7 +191,7 @@ class MoverController():
     vmon = int.from_bytes(vmon, 'big', signed=True)
     vset = int(data[8:], 16).to_bytes(4, 'little')
     vset = int.from_bytes(vset, 'big', signed=True)
-    logger.debug(f'MVC  ID = {device_id} position: ' +
+    logger.debug(f'ID = {device_id} position: ' +
                  f'{int(data, 16):16x} ... {vmon:08x}  {vset:08x}')
     return vmon * 1e-4, vset * 1e-4
 
@@ -195,6 +203,9 @@ class MoverController():
   def go_to(self, device_id, val):
     vmon, vset = self.get_position(device_id)
     if vmon == -999999. or vset == -999999:
+      return False
+    if val < limit['x'][0] or limit['x'][1] < val:
+      logger.warning(f'value must be in {limit["x"]}')
       return False
     dist = val - vset
     self.set_manual_inching(device_id, int(dist*1000), False)
@@ -212,7 +223,7 @@ class MoverController():
     if status == 0x1:
       return status
     else:
-      logger.error(f'MVC  ID = {device_id} ' +
+      logger.error(f'ID = {device_id} ' +
                      'failed to process inching down')
       return status
 
@@ -224,7 +235,7 @@ class MoverController():
     if status == 0x1:
       return status
     else:
-      logger.error(f'MVC  ID = {device_id} ' +
+      logger.error(f'ID = {device_id} ' +
                      'failed to process inching up')
       return status
 
@@ -232,18 +243,18 @@ class MoverController():
   def io_status(self, device_id):
     rdevice_id, rcmd_no, data = self.send(device_id, 0x19)
     if data is None or len(data) != 8:
-      logger.error(f'MVC  ID = {device_id} failed to read I/O status')
+      logger.error(f'ID = {device_id} failed to read I/O status')
       return None
     in_status = int(data[:4], 16).to_bytes(2, 'little')
     in_status = int.from_bytes(in_status, 'big')
     out_status = int(data[4:], 16).to_bytes(2, 'little')
     out_status = int.from_bytes(out_status, 'big')
-    logger.debug(f'MVC  ID = {rdevice_id} io status: '
+    logger.debug(f'ID = {rdevice_id} io status: '
                  f'{in_status:04x} {out_status:04x}')
     move = (out_status >> 6) & 0x1
     svrdy = (out_status >> 13) & 0x1
     alm = (out_status >> 15) & 0x1
-    logger.debug(f'MVC  ID = {rdevice_id} MOVE={move} ' +
+    logger.debug(f'ID = {rdevice_id} MOVE={move} ' +
                  f'SVRDY={svrdy} ALM={alm}')
     return out_status
 
@@ -251,24 +262,24 @@ class MoverController():
   def print_parameter(self, device_id):
     for key, val in self.__class__.DEVICE_LIST.items():
       if val == device_id:
-        print(f'MVC  ID = {device_id} param#-- deviation limit ' +
+        logger.info(f'ID = {device_id} param#-- deviation limit ' +
                            f'for status = ' +
                            f'{self.__class__.DEVIATION_LIST[key]} [um]')
-    print(f'MVC  ID = {device_id} param#01 area max = ' +
+    logger.info(f'ID = {device_id} param#01 area max = ' +
                        f'{self.get_parameter(device_id, 1)*1e-4} [mm]')
-    print(f'MVC  ID = {device_id} param#02 area min = ' +
+    logger.info(f'ID = {device_id} param#02 area min = ' +
                        f'{self.get_parameter(device_id, 2)*1e-4} [mm]')
-    print(f'MVC  ID = {device_id} param#03 soft max = ' +
+    logger.info(f'ID = {device_id} param#03 soft max = ' +
                        f'{self.get_parameter(device_id, 3)*1e-4} [mm]')
-    print(f'MVC  ID = {device_id} param#04 soft min = ' +
+    logger.info(f'ID = {device_id} param#04 soft min = ' +
                        f'{self.get_parameter(device_id, 4)*1e-4} [mm]')
-    print(f'MVC  ID = {device_id} param#06 zero offset = ' +
+    logger.info(f'ID = {device_id} param#06 zero offset = ' +
                        f'{self.get_parameter(device_id, 6)*1e-4} [mm]')
-    print(f'MVC  ID = {device_id} param#16 speed = ' +
+    logger.info(f'ID = {device_id} param#16 speed = ' +
                        f'{self.get_speed(device_id)} [mm]')
-    print(f'MVC  ID = {device_id} param#30 deviation limit for'
+    logger.info(f'ID = {device_id} param#30 deviation limit for'
                        f' alarm = {self.get_parameter(device_id, 30)} [mm]')
-    print(f'MVC  ID = {device_id} param#31 inching = ' +
+    logger.info(f'ID = {device_id} param#31 inching = ' +
                        f'{self.get_manual_inching(device_id)*1e-3} [mm]')
 
   #____________________________________________________________________________
@@ -276,11 +287,18 @@ class MoverController():
     axis = device_id
     try:
       snap = dict()
-      snap["servo"] = mover.servo_status(axis)
-      snap["alarm"] = mover.alarm_status(axis)
-      snap["limit"] = mover.check_limit(axis)
-      snap["pos"] = mover.get_position(axis)
-      snap["speed"] = mover.get_speed(axis)
+      snap["servo"] = self.servo_status(axis)
+      snap["alarm"] = self.alarm_status(axis)
+      snap["limit"] = self.check_limit(axis)
+      pos = self.get_position(axis)
+      snap["pos-mon"] = pos[0]
+      snap["pos-set"] = pos[1]
+      snap["speed"] = self.get_speed(axis)
+      io_status = self.io_status(axis)
+      snap["move"] = (io_status >> 6) & 0x1
+      # snap["svrdy"] = (io_status >> 13) & 0x1
+      # snap["alm"] = (io_status >> 15) & 0x1
+      snap["zero"] = self.zero_return_status(0)
       logger.info(f'{snap}')
     except Exception as e:
       logger.error("status read failed: %s", e)
@@ -292,7 +310,7 @@ class MoverController():
     if no == 0x1:
       time.sleep(0.2)
     else:
-      logger.error(f'MVC  ID = {device_id} failed to reset alarm')
+      logger.error(f'ID = {device_id} failed to reset alarm')
 
   #____________________________________________________________________________
   def run_thread(self):
@@ -305,19 +323,20 @@ class MoverController():
     send = self.__get_bytes(device_id, cmd_no, data)
     vout = (f'ID: {device_id:2x}  CMD: {cmd_no:2x}  ' +
             f'DATA: {"--" if data is None else data}')
-    logger.debug(f"MVC  ID = {device_id} W -->  " + vout)
+    logger.debug(f"ID = {device_id} W -->  " + vout)
     self.device.write(send)
-    ret = self.device.read_until()
+    # time.sleep(0.1)
+    ret = self.device.read_until(b'\r\n')
     if len(ret) == 0:
-      logger.error(f'MVC  ID = {device_id} device timeout')
+      logger.error(f'ID = {device_id} device timeout')
       return None, None, None
     rdevice_id, rcmd_no, rdata = self.__decode(ret)
     if rdevice_id != device_id or rcmd_no != cmd_no:
-      logger.error(f'MVC  ID = {device_id} return invalid data  ' +
+      logger.error(f'ID = {device_id} return invalid data  ' +
                           f'ID: {rdevice_id:2x}' +
                           f'  CMD: {rcmd_no:2x}' +
                           f'  DATA: {rdata.decode()}')
-    logger.debug(f'MVC  ID = {device_id} R <--  ' +
+    logger.debug(f'ID = {device_id} R <--  ' +
                  f'ID: {rdevice_id:2x}' +
                  f'  CMD: {rcmd_no:2x}' +
                  f'  DATA: {rdata.decode()}')
@@ -325,23 +344,23 @@ class MoverController():
 
   #____________________________________________________________________________
   def servo_off(self, device_id):
-    print(f'MVC  ID = {device_id} servo off')
+    logger.info(f'ID = {device_id} servo off')
     rdevice_id, cmd_no, data = self.send(device_id, 0x0c)
     status = 0x0 if data is None or len(data) != 2 else int(data, 16)
     if status == 0x1:
       time.sleep(0.5)
     else:
-      logger.error(f'MVC  ID = {device_id} failed turn servo off')
+      logger.error(f'ID = {device_id} failed turn servo off')
 
   #____________________________________________________________________________
   def servo_on(self, device_id):
-    print(f'MVC  ID = {device_id} servo on')
+    logger.info(f'ID = {device_id} servo on')
     rdevice_id, cmd_no, data = self.send(device_id, 0x0b)
     status = 0x0 if data is None or len(data) != 2 else int(data, 16)
     if status == 0x1:
       time.sleep(0.5)
     else:
-      logger.error(f'MVC  ID = {device_id} failed turn servo on')
+      logger.error(f'ID = {device_id} failed turn servo on')
 
   #____________________________________________________________________________
   def servo_status(self, device_id):
@@ -350,7 +369,7 @@ class MoverController():
     if status == 0x0 or status == 0x1:
       return status
     else:
-      logger.error(f'MVC  ID = {device_id} unknown servo ' +
+      logger.error(f'ID = {device_id} unknown servo ' +
                           f'status = {status}')
       return status
 
@@ -358,15 +377,15 @@ class MoverController():
   def set_manual(self, device_id):
     rdevice_id, rcmd_no, rdata = self.send(device_id, 0x70, '01')
     if rdata != b'01':
-      logger.error(f'MVC  ID = {device_id} failed to set manual mode')
+      logger.error(f'ID = {device_id} failed to set manual mode')
       return False
-    print(f'MVC  ID = {device_id} set_manual mode')
+    logger.info(f'ID = {device_id} set_manual mode')
     return True
 
   #____________________________________________________________________________
   def set_manual_inching(self, device_id, inching, verbose=True):
     if verbose:
-      print(f'MVC  ID = {device_id} set manual inching: ' +
+      logger.info(f'ID = {device_id} set manual inching: ' +
                          f'{inching/1000} [mm]')
     distance = abs(inching) # [um]
     self.set_parameter(device_id, 0x1f, distance)
@@ -377,12 +396,12 @@ class MoverController():
     rdevice_id, cmd_no, data = self.send(device_id, 0x25, data)
     status = int(data, 16) if data is not None and len(data) != 0 else 0x100
     if status != 0x1:
-      logger.error(f'MVC  ID = {device_id} failed to set parameter' +
+      logger.error(f'ID = {device_id} failed to set parameter' +
                           f'#{param_no}, val = {val}')
 
   #____________________________________________________________________________
   def set_speed(self, device_id, speed):
-    logger.info(f'MVC  ID = {device_id} set speed: {speed} [mm/s]')
+    logger.info(f'ID = {device_id} set speed: {speed} [mm/s]')
     ''' [mm/s] '''
     self.set_parameter(device_id, 0x10, abs(speed))
 
@@ -393,7 +412,7 @@ class MoverController():
     if status == 0x1:
       return status
     else:
-      logger.error(f'MVC  ID = {device_id} failed to stop moving')
+      logger.error(f'ID = {device_id} failed to stop moving')
       return status
 
   #____________________________________________________________________________
@@ -404,18 +423,30 @@ class MoverController():
   def version(self, device_id):
     device_id, cmd_no, data = self.send(device_id, 0x04)
     if data is None or len(data) != 40:
-      logger.error(f'MVC  ID = {device_id} failed to get version')
+      logger.error(f'ID = {device_id} failed to get version')
       return
     ver = int(data[:8], 16).to_bytes(4, 'big').decode()
     comment = int(data[8:], 16).to_bytes(16, 'big').decode()
-    print(f'MVC  ID = {device_id} ' +
+    logger.info(f'ID = {device_id} ' +
                        f'version = {ver[0]}.{ver[1]}.{ver[2]}.{ver[3]}')
-    print(f'MVC  ID = {device_id} ' +
+    logger.info(f'ID = {device_id} ' +
                        f'comment = {comment}')
 
   #____________________________________________________________________________
+  def wait_until_reached(self, device_id):
+    while True:
+      out_status = self.io_status(device_id)
+      move_bit = None
+      if out_status is not None:
+        move_bit = (out_status >> 6) & 0x1
+      if move_bit != 1:
+        return
+      mover.read_status(0)
+      time.sleep(1)
+
+  #____________________________________________________________________________
   def zero_return(self, device_id):
-    print(f'MVC  ID = {device_id} zero return')
+    logger.info(f'ID = {device_id} zero return')
     self.send(device_id, 0x0d, '01')
 
   #____________________________________________________________________________
@@ -423,14 +454,14 @@ class MoverController():
     device_id, cmd_no, data = self.send(device_id, 0x16)
     status = 0x100 if data is None or len(data) != 2 else int(data, 16)
     if status != 0x0 and status != 0x1 and status != 0x100:
-      logger.error(f'MVC  ID = {device_id} ' +
+      logger.error(f'ID = {device_id} ' +
                           f'unknown zero return status = {status}')
     return status
 
 #______________________________________________________________________________
 if __name__ == '__main__':
   p = argparse.ArgumentParser(description='Mover Controller')
-  sub = p.add_subparsers(dest="cmd", metavar="{status,servo,speed,goto,reset}")
+  sub = p.add_subparsers(dest="cmd", metavar="{status,servo,speed,goto,reset,zero}")
   sp_status = sub.add_parser("status", help="Print status")
   sp_servo = sub.add_parser("servo", help="Servo on/off")
   sp_servo.add_argument("value", type=int)
@@ -439,6 +470,7 @@ if __name__ == '__main__':
   sp_goto = sub.add_parser("goto", help="Go to")
   sp_goto.add_argument("value", type=float)
   sp_reset = sub.add_parser("reset", help="Reset alarm")
+  sp_zero = sub.add_parser("zero", help="Zero return")
   args = p.parse_args()
 
   mover = MoverController()
@@ -464,6 +496,7 @@ if __name__ == '__main__':
   if args.cmd == "goto":
     try:
       mover.go_to(0, args.value)
+      mover.wait_until_reached(0)
     except Exception as e:
       logger.error(e)
 
@@ -473,10 +506,11 @@ if __name__ == '__main__':
     except Exception as e:
       logger.error(e)
 
+  if args.cmd == "zero":
+    try:
+      mover.zero_return(0)
+      mover.wait_until_reached(0)
+    except Exception as e:
+      logger.error(e)
+
   mover.read_status(0)
-  # mover.set_speed(0, 5)
-  # time.sleep(1)
-  # # print(mover.device)
-  # # mover.go_to(0, center['x'])
-  # # mover.inching_up(0)
-  # mover.inching_down(0)
