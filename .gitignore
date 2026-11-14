@@ -209,3 +209,38 @@ __marimo__/
 #
 old/
 data/
+
+# Local mover state and development copies
+/offset.txt
+/.offset-*
+/dev_web-app/
+/web-app/old_app.py
+backup_sign_fix_*/
+
+# Local credentials and deployment settings
+.env.*
+!.env.example
+credentials.json
+token.json
+client_secret*.json
+service-account*.json
+google-drive-client.json
+drive-upload.json
+drive-upload-key
+*.pem
+*.key
+
+# Runtime databases, snapshots, and temporary files
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+snapshot_*.jpg
+/web-app/snapshots/
+/web-app/uploads/
+*.log.*
+*.bak
+*.backup
+*.tmp
