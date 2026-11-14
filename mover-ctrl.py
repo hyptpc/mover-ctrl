@@ -6,7 +6,10 @@ import math
 import serial
 import subprocess
 import threading
+import tempfile
 import time
+from pathlib import Path
+import os
 
 import alarm_list
 import myenv
@@ -17,7 +20,7 @@ mover_device = '/dev/ttyUSB0'
 device_id_list = {'x': 0, 'y': 1, 'z': 2}
 position_deviation = 5
 center = {'x': 0, 'y': 0, 'z': 0}
-limit = {'x': (-250., 225.), 'y': 0, 'z': 0}
+limit = {'x': (-400., 450.), 'y': 0, 'z': 0}
 
 #______________________________________________________________________________
 class MoverController():
@@ -61,7 +64,7 @@ class MoverController():
   #____________________________________________________________________________
   def __del__(self):
     # if self.servo_status(0x00) == 1:
-    #   self.servo_off()
+    #   self.servo_off)
     if self.device is not None:
       self.device.close()
 
@@ -184,6 +187,8 @@ class MoverController():
 
   #____________________________________________________________________________
   def get_position(self, device_id):
+    p = Path(os.path.join(os.path.dirname(os.path.abspath(__file__)), "offset.txt"))
+    offset = float(p.read_text().strip().split()[0])
     device_id, cmd_no, data = self.send(device_id, 0x17)
     if data is None or len(data) != 16:
       return -999999., -999999.
@@ -193,7 +198,7 @@ class MoverController():
     vset = int.from_bytes(vset, 'big', signed=True)
     logger.debug(f'ID = {device_id} position: ' +
                  f'{int(data, 16):16x} ... {vmon:08x}  {vset:08x}')
-    return vmon * 1e-4, vset * 1e-4
+    return vmon * 1e-4 - offset, vset * 1e-4 - offset
 
   #____________________________________________________________________________
   def get_speed(self, device_id):
@@ -343,22 +348,64 @@ class MoverController():
     return rdevice_id, rcmd_no, rdata
 
   #____________________________________________________________________________
+  def _save_position_offset(self, p, offset, saved_position):
+    temporary = None
+    try:
+      with tempfile.NamedTemporaryFile(mode='w', dir=p.parent,
+                                       prefix='.offset-', delete=False) as f:
+        temporary = f.name
+        f.write(f'{offset} {saved_position}\n')
+      os.chmod(temporary, p.stat().st_mode & 0o777)
+      os.replace(temporary, p)
+    finally:
+      if temporary is not None and os.path.exists(temporary):
+        os.unlink(temporary)
+
+  #____________________________________________________________________________
   def servo_off(self, device_id):
+    servo = self.servo_status(device_id)
+    if servo == 0:
+      return
+    if servo != 1:
+      raise RuntimeError('Cannot turn servo off: unknown servo status')
+    vmon, vset = self.get_position(device_id)
+    if not math.isfinite(vmon) or vmon == -999999.:
+      raise RuntimeError('Cannot turn servo off: position read failed')
+    p = Path(os.path.join(os.path.dirname(os.path.abspath(__file__)), "offset.txt"))
+    offset = float(p.read_text().strip().split()[0])
+    if not math.isfinite(offset):
+      raise RuntimeError('Invalid position offset')
     logger.info(f'ID = {device_id} servo off')
     rdevice_id, cmd_no, data = self.send(device_id, 0x0c)
     status = 0x0 if data is None or len(data) != 2 else int(data, 16)
     if status == 0x1:
+      self._save_position_offset(p, offset, vmon)
       time.sleep(0.5)
     else:
       logger.error(f'ID = {device_id} failed turn servo off')
 
   #____________________________________________________________________________
   def servo_on(self, device_id):
+    servo = self.servo_status(device_id)
+    if servo == 1:
+      return
+    if servo != 0:
+      raise RuntimeError('Cannot turn servo on: unknown servo status')
+    p = Path(os.path.join(os.path.dirname(os.path.abspath(__file__)), "offset.txt"))
+    vals = p.read_text().strip().split()
+    old_offset, saved_position = float(vals[0]), float(vals[1])
+    if not all(math.isfinite(v) for v in (old_offset, saved_position)):
+      raise RuntimeError('Invalid position offset')
     logger.info(f'ID = {device_id} servo on')
     rdevice_id, cmd_no, data = self.send(device_id, 0x0b)
     status = 0x0 if data is None or len(data) != 2 else int(data, 16)
     if status == 0x1:
       time.sleep(0.5)
+      vmon, vset = self.get_position(device_id)
+      if not math.isfinite(vmon) or vmon == -999999.:
+        raise RuntimeError('Servo is on but position read failed; offset unchanged')
+      new_offset = vmon + old_offset - saved_position
+      self._save_position_offset(p, new_offset, saved_position)
     else:
       logger.error(f'ID = {device_id} failed turn servo on')
 
