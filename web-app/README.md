@@ -69,6 +69,61 @@ The CLI subtracts the offset when reporting positions. Servo OFF records the
 displayed position; servo ON recalculates the offset to preserve that position.
 The web app does not normalize or rewrite the offset when refreshing status.
 
+## Paired camera capture API
+
+`camera_api.py` exposes `/api/kvc/snapshot-pair` for the pigem worker.
+Restart the web app after adding this module. The API is inactive until called;
+it does not schedule captures or upload to Drive by itself.
+
+Both GET and POST require the `X-KVC-Monitor-Key` request header. Its value
+must match `~/.config/mover-ctrl/capture-key` for the application user. This
+is a dedicated camera key, separate from the Drive upload key. Provision it
+from the pigem worker's private `config/capture-key` and keep mode 600.
+
+GET reports `{"ready": true, "focus_wait": true}` when fresh camera frames are available;
+it does not change camera settings. POST accepts:
+
+```json
+{
+  "request_id": "20261129_120000_000000_0123456789ab",
+  "wide_zoom": 100,
+  "close_zoom": 175,
+  "settle_seconds": 1.0
+}
+```
+
+The response contains two base64 JPEGs with `view` and `zoom` metadata,
+the same request ID, and `restored: true`. Camera-side zoom is applied before
+each capture and the original zoom is restored and checked in a `finally`
+block. Autofocus is temporarily enabled for each view. The previous focus mode and,
+when originally in manual mode, its manual focus position are restored afterward.
+Pan, tilt, and stage position are not set by this API. The live video view
+changes briefly during capture.
+
+The existing camera thread publishes its latest raw frame by reference. There
+is no second camera stream or new per-frame image copy. JPEG encoding and frame
+copies happen only on a capture request. Returned images bypass the dashboard's
+software zoom/crop. Stale frames are rejected, and concurrent requests receive
+HTTP 409 instead of creating an unbounded queue.
+
+After a zoom change, the API waits at least two seconds and samples center-image
+sharpness at low frequency. Four samples must remain stable for about one second
+and must not be substantially below the best score observed for that view. The
+sharpest frame in the stable window is encoded. Each view has a twelve-second
+limit; failure returns HTTP 503 with `focus_not_stable` and no images. This camera
+does not expose a focus-complete status, so image stability is a heuristic rather
+than a guarantee that a particular object is in focus. Successful images include
+`focus_checked: true` and a `sharpness` score. Zoom and focus restoration is checked
+on both success and failure. Restart the app to activate this behavior.
+
+The pigem worker handles the ten-minute schedule and Drive upload. Use GET for
+readiness checks before enabling periodic capture. API tests mock hardware:
+
+```bash
+cd web-app
+python -m unittest discover -s tests -p test_camera_api.py -v
+```
+
 ## Snapshots and Google Drive
 
 Enter a label in the field above **Take Snapshot (.jpg)**. Each snapshot is
@@ -98,6 +153,18 @@ Use Apps Script's default Cloud project for this setup. The receiver checks the
 shared key before accessing Drive and reuses existing label folders. Repeated
 requests with the same filename return the existing file rather than creating
 a duplicate.
+
+For automatic recording, callers can supply an optional `subfolder` field in
+`YYYY-MM-DD` form. Sending `label: "auto-record"` and `subfolder: "2026-11-29"`
+stores the image under `auto-record/2026-11-29/`. Manual snapshots omit this
+field and retain their existing one-level label folders. Successful responses
+include the resulting `folderPath` list. A key-authenticated request containing
+`check: true` reports `dated-subfolders-v1` capability without creating files.
+
+When updating an existing Apps Script deployment, retain its actual
+`ROOT_FOLDER_ID` and `UPLOAD_KEY`. Save the updated code and update that existing
+deployment to a new version. The repository template alone does not change
+the live Google-side receiver.
 
 See the [Apps Script web app documentation](https://developers.google.com/apps-script/guides/web)
 for deployment details.
@@ -143,6 +210,7 @@ position still needs adjustment during beam time.
 - `callbacks.py`: UI callbacks and KVC reference calculation.
 - `hardware.py`: CLI subprocess wrappers.
 - `streaming.py`: camera capture and video stream.
+- `camera_api.py`: authenticated wide/close camera capture for the pigem worker.
 - `database.py`: SQLite event log and legacy graph-data helpers.
 - `config.py`: paths, environment configuration, and shared state.
 - `drive_upload.py`: background upload queue and status.

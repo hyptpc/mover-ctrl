@@ -5,6 +5,7 @@ import time
 from flask import Response
 from config import frame_lock, WEBCAM_INDEX, zoom_lock 
 import config 
+from camera_api import publish_raw_frame
 
 def camera_capture_thread():
     """
@@ -38,12 +39,15 @@ def camera_capture_thread():
     print("Camera thread: Camera object is now global.")
 
     while True:
+        started = time.monotonic()
         success, frame = camera.read()
         if not success:
             print("Camera thread: Error, failed to read frame.")
             time.sleep(1) 
             continue
         
+        publish_raw_frame(frame, started)
+
         current_zoom = 1.0
         pan_offset = 0.0
         tilt_offset = 0.0

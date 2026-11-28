@@ -12,6 +12,7 @@ from database import init_db
 from streaming import register_streaming, camera_capture_thread
 from layout import create_layout
 from callbacks import register_callbacks
+from camera_api import register_camera_api
 
 # Initialize the Dash app
 app = dash.Dash(__name__)
@@ -25,6 +26,7 @@ register_callbacks(app)
 
 # Register the video streaming route
 register_streaming(server)
+register_camera_api(server)
 
 # Run the app
 if __name__ == '__main__':

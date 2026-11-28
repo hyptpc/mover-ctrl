@@ -227,6 +227,7 @@ service-account*.json
 google-drive-client.json
 drive-upload.json
 drive-upload-key
+capture-key
 *.pem
 *.key
 
